@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { Button, Modal, Text, View } from 'reshaped'
 
-import { Pill } from '@/design'
+import { Hint, Pill } from '@/design'
 
 import css from './CanvasEditor.module.css'
 import { Close } from './icons'
 import { SHORTCUTS_OFF } from './lib/keyboard'
-import { NAME_MAX } from './lib/openFiles'
+import { type FileMeta, NAME_MAX, hasUnsavedChanges } from './lib/openFiles'
 import type { OpenFiles } from './lib/useOpenFiles'
 
 /**
@@ -69,6 +69,7 @@ export function FileTabs({ files }: { files: OpenFiles }) {
                   {file.name}
                 </button>
               )}
+              {file.composition && <SavedMark file={file} />}
               <Button
                 size="small"
                 variant="ghost"
@@ -171,5 +172,24 @@ function CloseFileModal({ files }: { files: OpenFiles }) {
         </View>
       </View>
     </Modal>
+  )
+}
+
+/** A linked file's mark: a ring when it matches its saved composition, a dot when it has unsaved changes. */
+function SavedMark({ file }: { file: FileMeta }) {
+  const dirty = hasUnsavedChanges(file)
+  const label = dirty ? 'Saved to your account, with changes not saved yet' : 'Saved to your account'
+  return (
+    <Hint text={label} position="bottom">
+      {(attributes) => (
+        <span
+          {...attributes}
+          role="img"
+          aria-label={label}
+          className={css.FileTabMark}
+          data-dirty={dirty || undefined}
+        />
+      )}
+    </Hint>
   )
 }

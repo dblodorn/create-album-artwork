@@ -83,6 +83,10 @@ test.describe('editor', () => {
     const [json] = await Promise.all([page.waitForEvent('download'), ui.file.choose('Save JSON')])
     expect(saved(json.suggestedFilename())).toBe('Night Drive.json')
     const buffer = readFileSync((await json.path())!)
+    // A self-contained composition document (composition-schema), the scene under canvasData.
+    const document = JSON.parse(buffer.toString('utf8'))
+    expect(document).toMatchObject({ schemaVersion: 1, name: 'Night Drive', summary: { layerCount: 1 } })
+    expect(document.canvasData.objects).toHaveLength(1)
 
     await page.locator('input[type="file"][accept*="json"]').setInputFiles({
       name: 'Night Drive.json',

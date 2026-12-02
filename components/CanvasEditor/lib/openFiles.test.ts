@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  copyName,
+  hasUnsavedChanges,
   MAX_OPEN_FILES,
   afterClose,
   canOpen,
@@ -95,5 +97,28 @@ describe('afterClose', () => {
 describe('newFileMeta', () => {
   it('stamps created and updated with the same time', () => {
     expect(newFileMeta('Untitled', 5, 'id1')).toEqual({ id: 'id1', name: 'Untitled', createdAt: 5, updatedAt: 5 })
+  })
+})
+
+describe('hasUnsavedChanges', () => {
+  const meta = newFileMeta('Night Drive', 1000, 'f1')
+  it('is false for a file never saved to an account', () => {
+    expect(hasUnsavedChanges({ ...meta, updatedAt: 5000 })).toBe(false)
+  })
+  it('is true only when the file changed after its last Save', () => {
+    const linked = { ...meta, composition: { id: 'c1', ownerId: 'u1', savedAt: 2000 } }
+    expect(hasUnsavedChanges({ ...linked, updatedAt: 2000 })).toBe(false)
+    expect(hasUnsavedChanges({ ...linked, updatedAt: 2001 })).toBe(true)
+  })
+})
+
+describe('copyName', () => {
+  it('adds " copy", then a number when that is taken', () => {
+    expect(copyName('Night Drive', [])).toBe('Night Drive copy')
+    expect(copyName('Night Drive', ['Night Drive copy'])).toBe('Night Drive copy 2')
+    expect(copyName('Night Drive', ['Night Drive copy', 'Night Drive copy 2'])).toBe('Night Drive copy 3')
+  })
+  it('stays within the name limit', () => {
+    expect(copyName('x'.repeat(80), []).length).toBeLessThanOrEqual(60)
   })
 })

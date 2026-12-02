@@ -54,7 +54,50 @@ switchTo(B):  read B's stored scene if B wasn't shown this visit (unreadable →
   - Closing a file with objects (live or stored) opens a confirmation `Modal`.
   - Closing the active file activates its right neighbour, or its left one at the end (`afterClose`). Closing the last file leaves a fresh "Untitled".
   - A closed file's scene key is deleted.
-- **Known limit:** two browser windows on the editor overwrite each other's index (last write wins), as the single scene did. Saving to an account will need versioning.
+- **Known limit:** two browser windows on the editor overwrite each other's index (last write wins), as the single scene did. Account saves (§1i) are separate: each Save is its own revision, and the last finalize wins.
+- **Links:** a file may carry `composition: { id, ownerId, savedAt }` in its `FileMeta` (§1i). The tab shows a ring, filled while `updatedAt > savedAt` (`hasUnsavedChanges`). Autosave keeps saving every file to this browser; it never saves to the account.
+
+## 1i. Saved compositions and the composition schema
+
+**The document** (`lib/composition/`, openspec `composition-schema`). One artwork file is `{ schemaVersion, name, canvasData, summary }`. Save JSON writes it, Load JSON… and Open… read it, and Save uploads it.
+
+```
+schema.ts     zod v1: document, scene, one strict object per type (Textbox, Image, Path, Rect, Circle, Line)
+              with Fabric 7.4's properties + effects (ranges from EFFECT_RANGE) + layerLocked, each optional with its default
+migrate.ts    bare scene | { canvasData } (version 0: normalise type names, clamp effects, drop blob: images) | schemaVersion n → current
+validate.ts   readComposition(input, fallbackName): migrate → parse (summary ignored) → fresh summary
+              checkComposition(doc): strict, summary included (what an upload must be)
+              CompositionError message names the first problem: "Layer 3 (text): blur must be 0–50"
+summary.ts    pure: artboard, background, fonts, layers back to front (kind, bounds, angle, colours, non-neutral effects, text)
+document.ts   compositionFromCanvas(canvas, name)
+jsonSchema.ts z.toJSONSchema(io: 'input') → public/schemas/composition/v1.json (checked in; `npm run schema:composition`)
+```
+
+- **Drift test.** `composition.test.ts` serialises one of every type (with every effect off neutral and the lock on) and checks that validation keeps every key and value. A Fabric upgrade that adds a property fails here instead of being silently stripped.
+- **Agreement test.** `jsonSchema.test.ts` fails if the checked-in JSON Schema is stale, and runs fixtures through zod and Ajv (strict, except `strictTuples`, with `allowUnionTypes`, the options the API uses) expecting the same verdict.
+- **Growing it.** A feature that adds a stored property bumps `SCHEMA_VERSION` (or adds an optional property with a default), adds the migration and its tests, regenerates the JSON Schema, and the API pulls the new file (`npm run album-artwork:schema-pull` there) and deploys **before** the editor.
+- **Machines.** Every property except `type` (and `text` / `src` / `path`) is optional with its default in the published schema, so a generator can write minimal documents; the editor fills the defaults on read.
+
+**Saving** (openspec `saved-compositions`; the API's `album-artwork-compositions`):
+
+```
+⌘S / File → Save ── linked to this account's composition? ── yes ──▶ save(file, name, id)
+                         │ no (or NOT_FOUND on reserve: link dropped)
+                         ▼
+⇧⌘S / Save as… ── SaveAsModal (name) ──▶ save(file, name)            → on success: tab renamed + linked
+
+save: exitEditing → flushAutosave → compositionFromCanvas (validated) + thumbnailCanvas (256 px) ← captured now
+      queue per file (createSaveQueue) → uploadComposition:
+        /api/dmbk AlbumArtworkReserveSave { id?, name, byteSize, thumbnailByteSize, thumbnailType }
+        PUT scene (JSON string) + thumbnail (WebP, or JPEG where toBlob can't do WebP) to the presigned Space URLs
+        /api/dmbk AlbumArtworkFinalizeSave { id, revision }   → the API reads back, validates (Ajv), records
+```
+
+- **Bytes never cross Vercel.** Only sizes go through `/api/dmbk`, so scenes over 4.5 MB save. Opening fetches `sceneUrl` (a 5-minute presigned GET) straight from the Space.
+- **Failures keep state.** A refused or failed save changes no link or name; the API keeps the composition's last good revision (each save is its own object). Messages: invalid → the API's reason; session ended; anything else → "still kept in this browser".
+- **Open…** (`SavedCompositionsModal`): `useConnection` over `AlbumArtworkCompositions`, infinite scroll. Open → `files.openScene(name, scene, link)` or switch to the tab already linked; Use as template → unlinked `copyName(...)` tab; Rename / Delete (delete unlinks open tabs). Stored documents are validated like Load JSON….
+- **Shortcuts.** ⌘S, ⇧⌘S, ⌘O are matched before `shouldIgnoreShortcut`, so they work while typing; only an open dialog or menu stops them, and they always `preventDefault` (no browser Save page / Open file).
+- **E2E.** The `dmbk` fixture's `compositions` store fakes the API and the Space (`e2e/mocks/compositions.ts`), with `seed`, `failNext` and `failUploads`.
 
 ## 1d. Undo, clipboard and the Edit menu
 
@@ -151,17 +194,18 @@ LoraBrowser ──▶ dmbkQuery(op, vars)          lib/dmbk/client.ts (browser)
                                      + Authorization: Bearer <session>  (when signed in)
 ```
 
-- **Allowlist, not a proxy.** The browser names an operation (`LoraTrainings`, `LoraTrainingImages`); the query text lives only in `operations.ts`. Raw `query` text, unknown names and out-of-range variables get 400 without calling the API. Mutations can't be reached.
-- **Errors.** `{ data }` on success. A missing key is 503 `not_configured`; GraphQL errors, non-2xx (including a refused key), timeouts and network failures are 502 `upstream`. The cause is logged on the server, never returned. The tab shows "isn't set up" vs "couldn't reach" with Retry; the Upload and URL tabs are unaffected.
+- **Allowlist, not a proxy.** The browser names an operation (`LoraTrainings`, `LoraTrainingImages`, …); the query text lives only in `operations.ts`. Raw `query` text, unknown names and out-of-range variables get 400 without calling the API. Only the mutations defined there (`kind: 'mutation'`, the composition saves in §1i) can be reached, and every one needs a session.
+- **Errors.** `{ data }` on success. A missing key is 503 `not_configured`. The API's own refusals pass on: `NOT_FOUND` 404 `not_found`, `FORBIDDEN` 403, `UNAUTHENTICATED` 401, `BAD_USER_INPUT` 422 `invalid` with the API's message (its domain errors are written for the caller). Other GraphQL errors, non-2xx (including a refused key), timeouts and network failures are 502 `upstream`. The cause is logged on the server, never returned. The tab shows "isn't set up" vs "couldn't reach" with Retry; the Upload and URL tabs are unaffected.
 - **The key never reaches the browser.** Both env vars are read only in `lib/dmbk/api.ts`, which imports `server-only`, so a client import fails the build. `callDmbkApi` is the single place the server calls the API; `/api/dmbk` and `lib/auth/session.ts` both use it.
 - **Viewer session.** When the session cookie is set, the call also carries it as the bearer. Public operations (the LoRA lists) return the same data with a missing, expired or forged session, because the API treats an invalid bearer as anonymous.
+- **Signed-in operations.** `access: 'signedIn'` (the composition list, get and every save mutation) is checked the same way: no viewer → 401 without calling the API; the API then scopes them to the owner.
 - **Admin-only operations.** An operation marked `access: 'admin'` is checked in the route before the API is called. `viewerFromRequest()` returning null (signed out, unknown session, or API down: it fails closed) gives 401 `unauthenticated`, and a viewer who isn't an admin gives 403 `forbidden`. The check holds even where the API itself would answer anyone. `DmbkPhotos` is the first such operation: `dmbkPhotos(first, after, keywords, visibility: ANY)`, which includes hidden photos. Visible photos are public in the API, so this route is what makes the Photos tab admin-only.
 - **Photos tab** (`PhotosBrowser`). `features.photos` (admin) picks between the sign-in, not-available and grid states. The search splits on commas, because keywords can contain spaces, debounces for 300 ms, and keys `useConnection` as `photos:<keywords>`, so late results from an earlier search are dropped. Infinite scroll uses an `IntersectionObserver` on a sentinel after the grid (root: the picker's scroll area, 400 px bottom margin) and loads again after a page while the sentinel is still visible. Picks embed `displayUrl` through `urlToDataURL`. Display images come from the `dmbk-io` Spaces CDN, which sends CORS headers. **Future:** photos have no owner in the API yet. Once they do, scope the query to the viewer and gate on signed in instead of admin.
 - **Pagination.** `useConnection(fetchPage, key)` (`lib/dmbk/useConnection.ts`) holds a Relay connection's items/cursor/status, appends on `loadMore()`, re-requests the failed page on `retry()`, and drops responses for a stale `key`. The UI asks for 18 LoRAs / 24 images per page (server caps: 30 / 48).
 - **Picked images are embedded.** Clicking a thumbnail runs `urlToDataURL` (CORS `fetch` → `blobToDataURL`, the same ≤2048px downscale uploads use) and hands the data URL to `onImageSelect`. The scene doesn't depend on the source URL (fal.media URLs that were never mirrored can vanish), and the canvas stays untainted. Both image hosts (DO Spaces CDN, fal.media) send `Access-Control-Allow-Origin: *`.
 - **Picker closing.** `onImageSelect` returns a promise that rejects (after its toast) when Fabric can't load the image; `ImagePicker` closes only on success and ignores picks while one is in flight.
 - **Adding an operation**: add its query text and variable validator to `OPERATIONS` in `lib/dmbk/operations.ts`, and its variables/result types to `Operations` in `lib/dmbk/client.ts`. Later API work (sign-in, the viewer's own images, publishing) extends this route rather than adding a new one.
-- **Data source.** A local run reads production data unless `DMBK_GRAPHQL_API_URL` is overridden; every operation here is read-only.
+- **Data source.** A local run reads **and writes** production data unless `DMBK_GRAPHQL_API_URL` is overridden: saving to your account from a local run saves to production.
 
 ## 1b. Google sign-in (`/api/session`)
 

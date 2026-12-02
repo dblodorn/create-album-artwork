@@ -2,7 +2,7 @@
 
 A web-based layout editor for designing album artwork, built for the SoundCloud publishing workflow. It's a full-window Fabric.js workspace around a square 1000×1000 artboard, with images, text, freehand drawing, layers, background removal and desktop-style editing (undo, clipboard, keyboard nudging). Scenes autosave in the browser and export as a 3000×3000 PNG.
 
-**Live:** https://create-album-artwork.vercel.app · **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md) (also in the app under 🎨 → Changelog…)
+**Live:** https://sleeve.dmbk.io · **Changelog:** [`CHANGELOG.md`](./CHANGELOG.md) (also in the app under 🎨 → Changelog…)
 
 ## Features
 

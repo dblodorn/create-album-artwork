@@ -5,7 +5,8 @@ import { type Page, test as base, expect } from '@playwright/test'
 
 import { E2E_GLOBAL, type E2EHook } from '@/components/CanvasEditor/lib/useE2EHook'
 
-import { DMBK, FIXTURE_HOST } from './mocks/dmbk'
+import { type CompositionStore, compositionStore } from './mocks/compositions'
+import { DMBK, FIXTURE_HOST, SPACES_URL } from './mocks/dmbk'
 import { CUTOUT_URL, DONE, type FalError, PENDING, SUBMIT } from './mocks/fal'
 import { SESSIONS, type SessionState } from './mocks/session'
 
@@ -34,7 +35,12 @@ type Fixtures = {
   /** Fails the test on any request off localhost that no mock handled. */
   net: { blocked: string[] }
   session: (state: SessionState) => Promise<void>
-  dmbk: { calls: { operation: string; variables: unknown }[]; fail: (error: string, status?: number) => void }
+  /** Fakes /api/dmbk; its saved-composition operations and the Space's presigned URLs share `compositions`. */
+  dmbk: {
+    calls: { operation: string; variables: unknown }[]
+    fail: (error: string, status?: number) => void
+    compositions: CompositionStore
+  }
   fal: { fail: (error: FalError, status?: number) => void; submits: number }
 }
 
@@ -94,6 +100,7 @@ export const test = base.extend<Fixtures>({
       calls: [] as { operation: string; variables: unknown }[],
       failure: null as { error: string; status: number } | null,
     }
+    const compositions = compositionStore()
     await page.route('**/api/dmbk', (route) => {
       const { operation, variables } = route.request().postDataJSON() as {
         operation: keyof typeof DMBK
@@ -101,13 +108,33 @@ export const test = base.extend<Fixtures>({
       }
       state.calls.push({ operation, variables })
       if (state.failure) return route.fulfill({ status: state.failure.status, json: { error: state.failure.error } })
+      if (operation.startsWith('AlbumArtwork')) {
+        const reply = compositions.handle(operation, (variables ?? {}) as Record<string, unknown>)
+        return route.fulfill({ status: reply.status, json: reply.json })
+      }
       return route.fulfill({ json: { data: DMBK[operation] } })
+    })
+    // The presigned Space URLs: PUT stores into the pending revision, GET serves the current scene.
+    await page.route(`${SPACES_URL}/**`, (route) => {
+      const request = route.request()
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, PUT', 'access-control-allow-headers': 'content-type' }
+      const path = request.url().slice(SPACES_URL.length + 1).split('?')[0]
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+      if (request.method() === 'PUT') {
+        const stored = compositions.put(path, request.postDataBuffer()?.toString('utf8') ?? '')
+        return route.fulfill({ status: stored ? 200 : 403, headers: cors, body: '' })
+      }
+      const scene = compositions.get(path)
+      return scene
+        ? route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: scene })
+        : route.fulfill({ status: 404, headers: cors, body: '' })
     })
     await use({
       calls: state.calls,
       fail: (error, status = 503) => {
         state.failure = { error, status }
       },
+      compositions,
     })
   },
 

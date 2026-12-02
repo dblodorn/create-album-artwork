@@ -14,6 +14,9 @@ import { ColorEditor } from './ColorEditor'
 import { DrawingControls } from './DrawingControls'
 import { EditMenu } from './EditMenu'
 import { FileMenu } from './FileMenu'
+import { SaveAsModal } from './SaveAsModal'
+import { SavedCompositionsModal } from './SavedCompositionsModal'
+import { useCompositionSave } from './lib/useCompositionSave'
 import { FileTabs } from './FileTabs'
 import { DockablePanel } from './DockablePanel'
 import { FontSelector } from './FontSelector'
@@ -71,6 +74,14 @@ export function CanvasEditor() {
     onError: (text) => toast.show({ color: 'critical', text }),
   })
   requestSaveRef.current = files.requestSave
+
+  // Save / Save as… to the signed-in account.
+  const compositions = useCompositionSave({
+    editor,
+    files,
+    onError: (text) => toast.show({ color: 'critical', text }),
+    onSaved: (text) => toast.show({ text, timeout: 'short' }),
+  })
 
   const {
     activeItem,
@@ -207,6 +218,11 @@ export function CanvasEditor() {
       scaleUp: () => scaleActiveItemUpDown('up'),
       scaleDown: () => scaleActiveItemUpDown('down'),
     },
+    fileCommands: {
+      save: compositions.save,
+      saveAs: compositions.saveAs,
+      open: compositions.browse,
+    },
   })
 
   const handleSelect = useCallback(() => {
@@ -251,10 +267,12 @@ export function CanvasEditor() {
       <header className={css.TopBar}>
         <View direction="row" gap={1} align="center">
           <AppMenu />
-          <FileMenu editor={editor} files={files} hasObjects={layers.layers.length > 0} />
+          <FileMenu editor={editor} files={files} compositions={compositions} platform={platform} hasObjects={layers.layers.length > 0} />
           <EditMenu commands={commands} />
         </View>
         <FileTabs files={files} />
+        <SaveAsModal compositions={compositions} />
+        <SavedCompositionsModal files={files} open={compositions.browsing} onClose={compositions.closeBrowse} />
         <View direction="row" gap={2} align="center">
           <AccountMenu />
         </View>

@@ -65,3 +65,55 @@ describe('/api/dmbk admin-only operations', () => {
     expect(callDmbkApi).toHaveBeenCalled()
   })
 })
+
+describe('/api/dmbk signed-in operations and mutations', () => {
+  const member = { ...admin, isAdmin: false }
+  const reserve = { name: 'Night Drive', byteSize: 10, thumbnailByteSize: 5, thumbnailType: 'image/webp' }
+
+  it('refuses signed-out requests without calling the API', async () => {
+    viewerFromRequest.mockResolvedValue(null)
+    for (const [op, vars] of [['AlbumArtworkCompositions', { first: 10 }], ['AlbumArtworkReserveSave', reserve]] as const) {
+      const res = await POST(request(op, vars))
+      expect(res.status).toBe(401)
+    }
+    expect(callDmbkApi).not.toHaveBeenCalled()
+  })
+
+  it('forwards for any signed-in account, mutations as `input`', async () => {
+    viewerFromRequest.mockResolvedValue(member)
+    const res = await POST(request('AlbumArtworkReserveSave', reserve))
+    expect(res.status).toBe(200)
+    expect(callDmbkApi).toHaveBeenCalledWith(
+      expect.stringContaining('dmbkAlbumArtworkReserveCompositionSave('),
+      { input: reserve },
+      'session-token'
+    )
+  })
+
+  it('refuses invalid variables without calling the API', async () => {
+    viewerFromRequest.mockResolvedValue(member)
+    const res = await POST(request('AlbumArtworkReserveSave', { ...reserve, byteSize: 0 }))
+    expect(res.status).toBe(400)
+    expect(callDmbkApi).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['NOT_FOUND', 404, { error: 'not_found' }],
+    ['FORBIDDEN', 403, { error: 'forbidden' }],
+    ['BAD_USER_INPUT', 422, { error: 'invalid', message: 'Layer 3 (text): blur must be 0–50' }],
+  ])('passes on the API refusing with %s', async (code, status, body) => {
+    viewerFromRequest.mockResolvedValue(member)
+    callDmbkApi.mockResolvedValue({ status: 200, data: null, errors: [{ message: 'Layer 3 (text): blur must be 0–50', extensions: { code } }] })
+    const res = await POST(request('AlbumArtworkDelete', { id: 'abc' }))
+    expect(res.status).toBe(status)
+    expect(await res.json()).toEqual(body)
+  })
+
+  it('still masks other GraphQL errors as upstream', async () => {
+    viewerFromRequest.mockResolvedValue(member)
+    callDmbkApi.mockResolvedValue({ status: 200, data: null, errors: [{ message: 'secret stack', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] })
+    const res = await POST(request('AlbumArtworkDelete', { id: 'abc' }))
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({ error: 'upstream' })
+  })
+})

@@ -4,6 +4,13 @@ What changed in the album artwork editor, newest first. Each entry is a
 `## YYYY-MM-DD — Title` heading followed by `-` bullets; the editor's
 🎨 → Changelog modal reads this file.
 
+## 2026-12-02 — Save to your account
+
+- Signed in, **File → Save** (⌘S) and **Save as…** (⇧⌘S) save the open file to your account, so it follows you to any device. Save updates the composition the tab is saved to; Save as… always makes a new one under a name you choose, so you never overwrite one by accident. A tab saved to your account shows a ring, filled in while it has changes not saved yet.
+- **File → Open…** (⌘O) lists your saved compositions, newest first. Open one to keep working on it, or **Use as template** to start something new from a copy; rename and delete them there too.
+- Save JSON and Load JSON… still work for everyone, with or without an account. A saved JSON file now carries its name, a version and a short description of its layers, and Load JSON… says exactly what's wrong with a file it can't open (for example "Layer 3 (text): blur must be 0–50"). Files saved before this still open.
+- The composition format is published as a JSON Schema at `/schemas/composition/v1.json`, so other tools can read and write compositions.
+
 ## 2026-11-25 — Ink starve
 
 - Text and image layers have a new Ink starve section, last in Effects: the layer prints as if the roller were running out of ink, solid where the ink held and breaking into soft patches, fine spray and small nicks where it ran out. On images the starved parts become transparent.
