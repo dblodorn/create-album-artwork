@@ -3,7 +3,7 @@
 ## 1. Prerequisites (dmbk-graphql-api and bucket)
 
 - [x] 1.1 Create the companion OpenSpec change `album-artwork-compositions` in `dmbk-graphql-api`, with specs for storage, validator, reserve/finalize, list/get/rename/delete and owner scoping as in design.md Decisions 5–7; verify `openspec validate --strict` passes there
-- [ ] 1.2 Implement and deploy that change, running the collection script against production; verify a scripted reserve → PUT → finalize → get → delete round trip against the deployed API with this app's key and a test session
+- [x] 1.2 Implement and deploy that change, running the collection script against production; verify a scripted reserve → PUT → finalize → get → delete round trip against the deployed API with this app's key and a test session
 - [x] 1.3 Update the `dmbk-io` CORS rules so this app's production origin and `http://localhost:3000` allow `PUT`, `GET` and `HEAD`; verify with `curl -X OPTIONS -H 'Origin: …' -H 'Access-Control-Request-Method: PUT'` against an `album-artwork/compositions/` key
 
 ## 2. Composition schema library (`lib/composition/`)
