@@ -12,13 +12,17 @@ import 'server-only'
 
 type Variables = Record<string, unknown>
 
-type Operation = {
+export type Operation = {
   query: string
   // Returns the variables to forward, or null when they're invalid.
   parseVariables: (raw: unknown) => Variables | null
-  // Who may run it. 'admin' is checked by `/api/dmbk` before the API is
-  // called, even when the API itself would answer anyone. Default: public.
-  access?: 'public' | 'admin'
+  // Who may run it, checked by `/api/dmbk` before the API is called, even
+  // when the API itself would answer anyone. 'signedIn': any signed-in
+  // account; 'admin': admins only. Default: public.
+  access?: 'public' | 'signedIn' | 'admin'
+  // Read-only unless 'mutation'. A mutation always needs a session: the route
+  // refuses one signed out even if `access` were left public.
+  kind?: 'query' | 'mutation'
 }
 
 const MAX_CURSOR_LENGTH = 512
@@ -52,6 +56,24 @@ const parseKeywords = (value: unknown): string[] | null | undefined => {
 }
 
 const IMAGE_FIELDS = 'id url prompt width height createdAt'
+
+// Album-artwork compositions (saved-compositions; the API's
+// album-artwork-compositions). Limits match the API's, so a request it would
+// refuse never leaves the server.
+export const COMPOSITION_NAME_MAX = 80
+export const MAX_SCENE_BYTES = 25 * 1024 * 1024
+export const MAX_THUMBNAIL_BYTES = 256 * 1024
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const COMPOSITION_FIELDS = 'id name schemaVersion byteSize createdAt updatedAt thumbnailUrl'
+
+const isId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH
+
+const parseName = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  const name = value.trim()
+  return name && name.length <= COMPOSITION_NAME_MAX ? name : null
+}
 
 const OPERATIONS: Record<string, Operation> = {
   LoraTrainings: {
@@ -120,6 +142,84 @@ const OPERATIONS: Record<string, Operation> = {
       return { first, after: after ?? null, keywords }
     },
   },
+  // The viewer's saved compositions, newest updated first.
+  AlbumArtworkCompositions: {
+    access: 'signedIn',
+    query: `query AlbumArtworkCompositions($first: Int!, $after: String) {
+  dmbkAlbumArtworkCompositions(first: $first, after: $after) {
+    edges { cursor node { ${COMPOSITION_FIELDS} } }
+    pageInfo { hasNextPage endCursor }
+  }
+}`,
+    parseVariables(raw) {
+      if (!isObject(raw)) return null
+      const { first, after } = raw
+      if (!isIntInRange(first, 1, 48) || !isOptionalCursor(after)) return null
+      return { first, after: after ?? null }
+    },
+  },
+  // One of the viewer's compositions, with a short-lived URL for its scene.
+  AlbumArtworkComposition: {
+    access: 'signedIn',
+    query: `query AlbumArtworkComposition($id: ID!) {
+  node(id: $id) { ... on AlbumArtworkComposition { ${COMPOSITION_FIELDS} sceneUrl } }
+}`,
+    parseVariables(raw) {
+      if (!isObject(raw) || !isId(raw.id)) return null
+      return { id: raw.id }
+    },
+  },
+  // Save (with id) or Save as… (without): a revision and two upload URLs.
+  AlbumArtworkReserveSave: {
+    access: 'signedIn',
+    kind: 'mutation',
+    query: `mutation AlbumArtworkReserveSave($input: DmbkAlbumArtworkReserveCompositionSaveInput!) {
+  dmbkAlbumArtworkReserveCompositionSave(input: $input) { compositionId revision sceneUploadUrl thumbnailUploadUrl }
+}`,
+    parseVariables(raw) {
+      if (!isObject(raw)) return null
+      const { id, byteSize, thumbnailByteSize, thumbnailType } = raw
+      const name = parseName(raw.name)
+      if (id != null && !isId(id)) return null
+      if (!name || !isIntInRange(byteSize, 1, MAX_SCENE_BYTES) || !isIntInRange(thumbnailByteSize, 1, MAX_THUMBNAIL_BYTES)) return null
+      if (thumbnailType !== 'image/webp' && thumbnailType !== 'image/jpeg') return null
+      return { input: { ...(id != null ? { id } : {}), name, byteSize, thumbnailByteSize, thumbnailType } }
+    },
+  },
+  AlbumArtworkFinalizeSave: {
+    access: 'signedIn',
+    kind: 'mutation',
+    query: `mutation AlbumArtworkFinalizeSave($input: DmbkAlbumArtworkFinalizeCompositionSaveInput!) {
+  dmbkAlbumArtworkFinalizeCompositionSave(input: $input) { composition { ${COMPOSITION_FIELDS} } }
+}`,
+    parseVariables(raw) {
+      if (!isObject(raw) || !isId(raw.id) || typeof raw.revision !== 'string' || !UUID.test(raw.revision)) return null
+      return { input: { id: raw.id, revision: raw.revision } }
+    },
+  },
+  AlbumArtworkRename: {
+    access: 'signedIn',
+    kind: 'mutation',
+    query: `mutation AlbumArtworkRename($input: DmbkAlbumArtworkRenameCompositionInput!) {
+  dmbkAlbumArtworkRenameComposition(input: $input) { composition { ${COMPOSITION_FIELDS} } }
+}`,
+    parseVariables(raw) {
+      if (!isObject(raw) || !isId(raw.id)) return null
+      const name = parseName(raw.name)
+      return name ? { input: { id: raw.id, name } } : null
+    },
+  },
+  AlbumArtworkDelete: {
+    access: 'signedIn',
+    kind: 'mutation',
+    query: `mutation AlbumArtworkDelete($input: DmbkAlbumArtworkDeleteCompositionInput!) {
+  dmbkAlbumArtworkDeleteComposition(input: $input) { deletedId }
+}`,
+    parseVariables(raw) {
+      if (!isObject(raw) || !isId(raw.id)) return null
+      return { input: { id: raw.id } }
+    },
+  },
 }
 
 // hasOwn, so a name like "constructor" can't reach the prototype.
@@ -127,3 +227,6 @@ export const getOperation = (name: unknown): Operation | undefined =>
   typeof name === 'string' && Object.hasOwn(OPERATIONS, name)
     ? OPERATIONS[name]
     : undefined
+
+/** Every operation by name (tests check their access rules). */
+export const operationNames = () => Object.keys(OPERATIONS)

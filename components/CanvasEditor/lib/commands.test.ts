@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  type CommandContext,
-  type Platform,
-  commandState,
-  matchShortcut,
-  shortcutLabel,
-} from './commands'
+import { type CommandContext, type Platform, commandState, matchShortcut, shortcutLabel, matchFileShortcut, fileShortcutLabel } from './commands'
 
 type Keys = Partial<{ key: string; code: string; meta: boolean; ctrl: boolean; shift: boolean; alt: boolean }>
 
@@ -136,5 +130,39 @@ describe('commandState', () => {
 
     const only = commandState(ctx({ selectionCount: 1, stackIndex: 0, stackSize: 1 }))
     expect(Object.entries(only).filter(([id, c]) => /Front|Forward|Backward|Back$/.test(id) && c.enabled)).toEqual([])
+  })
+})
+
+describe('matchFileShortcut', () => {
+  const key = (k: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) => ({
+    key: k,
+    code: `Key${k.toUpperCase()}`,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    ...mods,
+  })
+  it('maps ⌘S, ⇧⌘S and ⌘O on macOS', () => {
+    expect(matchFileShortcut(key('s', { metaKey: true }), 'mac')).toBe('save')
+    expect(matchFileShortcut(key('S', { metaKey: true, shiftKey: true }), 'mac')).toBe('saveAs')
+    expect(matchFileShortcut(key('o', { metaKey: true }), 'mac')).toBe('open')
+  })
+  it('uses Ctrl elsewhere', () => {
+    expect(matchFileShortcut(key('S', { ctrlKey: true, shiftKey: true }), 'other')).toBe('saveAs')
+    expect(matchFileShortcut(key('s', { metaKey: true }), 'other')).toBeNull()
+    expect(matchFileShortcut(key('s', { ctrlKey: true }), 'mac')).toBeNull()
+  })
+  it('ignores plain keys, Alt and ⇧⌘O', () => {
+    expect(matchFileShortcut(key('s'), 'mac')).toBeNull()
+    expect(matchFileShortcut(key('s', { metaKey: true, altKey: true }), 'mac')).toBeNull()
+    expect(matchFileShortcut(key('o', { metaKey: true, shiftKey: true }), 'mac')).toBeNull()
+  })
+  it('labels them for the File menu', () => {
+    expect(fileShortcutLabel('saveAs', 'mac')).toBe('⇧⌘S')
+    expect(fileShortcutLabel('open', 'other')).toBe('Ctrl+O')
+  })
+  it('leaves the editing shortcuts alone', () => {
+    expect(matchShortcut(key('s', { metaKey: true }), 'mac')).toBeNull()
   })
 })

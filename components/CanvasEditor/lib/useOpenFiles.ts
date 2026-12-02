@@ -2,6 +2,7 @@ import { type FabricObject, IText } from 'fabric'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useCanvasAutosave } from '@/lib/useCanvasAutosave'
+import { CompositionError, readCompositionText } from '@/lib/composition/validate'
 
 import { DEFAULT_BACKGROUND } from './constants'
 import {
@@ -12,6 +13,7 @@ import {
 } from './fileStore'
 import type { HistoryStack, Snapshot } from './history'
 import {
+  type CompositionLink,
   type FileIndex,
   type FileMeta,
   afterClose,
@@ -21,7 +23,7 @@ import {
   newFileMeta,
   nextUntitledName,
 } from './openFiles'
-import { type SerializedScene, parseSceneFile, readOldScene, restoreScene } from './uploadCanvas'
+import { type SerializedScene, readOldScene, restoreScene } from './uploadCanvas'
 import type { FabricJSEditor } from './useFabricJSEditor'
 import type { History } from './useHistory'
 import type { SavedView, Viewport } from './useViewport'
@@ -270,32 +272,87 @@ export function useOpenFiles({
     [run, openAs]
   )
 
-  /** Opens a JSON export as a new tab. Resolves with the images dropped, or null if it wasn't a scene. */
+  /**
+   * Opens a validated scene as a new active tab named `name`, linked to a
+   * saved composition when `link` is given, and stores it. Resolves with the
+   * new file and the images dropped.
+   */
+  const openScene = useCallback(
+    async (name: string, scene: SerializedScene, link?: CompositionLink) => {
+      const now = Date.now()
+      const meta: FileMeta = {
+        ...newFileMeta(cleanName(name, nextUntitledName(names())), now, crypto.randomUUID()),
+        ...(link ? { composition: { ...link, savedAt: now } } : {}),
+      }
+      const dropped = await openAs(meta, { kind: 'json', scene })
+      // Store it now: nothing has changed yet, so autosave wouldn't.
+      const { editor } = latest.current
+      if (editor) {
+        storeRef.current
+          .writeScene(meta.id, editor.canvas.toJSON())
+          .catch(() => latest.current.onError(`Couldn't save "${meta.name}" in this browser. Storage may be full.`))
+      }
+      return { meta, dropped }
+    },
+    [openAs]
+  )
+
+  /**
+   * Opens a composition file (or an older export) as a new tab, named from the
+   * document or else the filename. Resolves with the images dropped, or null
+   * if it wasn't a valid composition (and says what's wrong).
+   */
   const openFromJSON = useCallback(
     (file: File) =>
       run(async () => {
         const current = indexRef.current
         if (!current || !canOpen(current.order.length)) return null
-        let scene: SerializedScene
+        let read
         try {
-          scene = await parseSceneFile(file)
+          read = readCompositionText(await file.text(), nameFromFilename(file.name, names()))
         } catch (e) {
           console.error('Failed to load JSON', e)
-          latest.current.onError("Couldn't load that file as a canvas scene.")
+          const reason = e instanceof CompositionError ? e.message : 'It isn’t a composition.'
+          latest.current.onError(`Couldn't open “${file.name}”: ${reason}`)
           return null
         }
-        const meta = newFileMeta(nameFromFilename(file.name, names()), Date.now(), crypto.randomUUID())
-        const dropped = await openAs(meta, { kind: 'json', scene })
-        // Store it now: nothing has changed yet, so autosave wouldn't.
-        const { editor } = latest.current
-        if (editor) {
-          storeRef.current
-            .writeScene(meta.id, editor.canvas.toJSON())
-            .catch(() => latest.current.onError(`Couldn't save "${meta.name}" in this browser. Storage may be full.`))
-        }
-        return dropped
+        const { dropped } = await openScene(read.composition.name, read.composition.canvasData as SerializedScene)
+        return read.dropped + dropped
       }),
-    [run, openAs]
+    [run, openScene]
+  )
+
+  /** Links file `id` to a saved composition (after a Save), or unlinks it (`undefined`). Can rename it too. */
+  const setLink = useCallback(
+    (id: string, link: CompositionLink | undefined, name?: string) => {
+      const current = indexRef.current
+      const meta = current?.files[id]
+      if (!current || !meta) return
+      const next: FileMeta = { ...meta, ...(name ? { name: cleanName(name, meta.name) } : {}) }
+      if (link) next.composition = link
+      else delete next.composition
+      setIndex({ ...current, files: { ...current.files, [id]: next } })
+    },
+    [setIndex]
+  )
+
+  /** Drops every open file's link to `compositionId` (it was deleted), keeping the scenes. */
+  const unlinkComposition = useCallback(
+    (compositionId: string) => {
+      const current = indexRef.current
+      if (!current) return
+      let changed = false
+      const files = Object.fromEntries(
+        Object.entries(current.files).map(([id, meta]) => {
+          if (meta.composition?.id !== compositionId) return [id, meta]
+          changed = true
+          const { composition: _, ...rest } = meta
+          return [id, rest]
+        })
+      )
+      if (changed) setIndex({ ...current, files })
+    },
+    [setIndex]
   )
 
   const rename = useCallback(
@@ -393,6 +450,22 @@ export function useOpenFiles({
     switchTo,
     newFile,
     openFromJSON,
+    openScene: (name: string, scene: SerializedScene, link?: CompositionLink) =>
+      run(async () => {
+        const current = indexRef.current
+        if (!current || !canOpen(current.order.length)) return null
+        return openScene(name, scene, link)
+      }),
+    setLink,
+    unlinkComposition,
+    /** The open file linked to composition `id`, if any. */
+    linkedTo: (compositionId: string) =>
+      Object.values(indexRef.current?.files ?? {}).find((f) => f.composition?.id === compositionId),
+    /** The active file's metadata, read now (not from the last render). */
+    activeMeta: () => {
+      const current = indexRef.current
+      return current ? current.files[current.activeId] : undefined
+    },
     rename,
     renamingId,
     startRename: () => setRenamingId(indexRef.current?.activeId ?? null),
@@ -402,6 +475,8 @@ export function useOpenFiles({
     confirmClose,
     cancelClose,
     requestSave: autosave.requestSave,
+    /** Writes the active file's pending autosave now (so its updatedAt is current). */
+    flushAutosave: autosave.flush,
   }
 }
 

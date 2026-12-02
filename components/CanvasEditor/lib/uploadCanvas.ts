@@ -1,6 +1,7 @@
 import type { Canvas } from 'fabric'
 import { get } from 'idb-keyval'
 
+import { compositionFromCanvas } from '@/lib/composition/document'
 import { ensureFontLoaded } from '@/lib/googleFonts'
 import { EXPORT_SIZE } from './constants'
 import { isText } from './objectTypes'
@@ -99,23 +100,14 @@ export const downloadPNG = async (editor: FabricJSEditor, name: string) => {
   downloadBlob(blob, downloadName(name, 'png'))
 }
 
-/** Downloads the scene as `<name>.json`, the format Load JSON… opens. */
-export const downloadJSON = (editor: FabricJSEditor, name: string) => {
-  const data = JSON.stringify({ canvasData: editor.canvas.toJSON() }, null, 2)
-  downloadBlob(new Blob([data], { type: 'application/json' }), downloadName(name, 'json'))
-}
-
 /**
- * Parses a JSON export (or a bare scene) without touching the canvas. Throws
- * when the file isn't a scene, so no tab is opened for it.
+ * Downloads the active file as a composition document named `<name>.json`
+ * (composition-schema): self-contained, the format Load JSON… opens. Throws a
+ * CompositionError, naming the problem, if the scene doesn't validate.
  */
-export const parseSceneFile = async (file: File): Promise<SerializedScene> => {
-  const parsed = JSON.parse(await file.text())
-  const scene = parsed && typeof parsed === 'object' && 'canvasData' in parsed ? parsed.canvasData : parsed
-  if (!scene || typeof scene !== 'object' || !Array.isArray(scene.objects)) {
-    throw new Error('Not a canvas scene')
-  }
-  return scene as SerializedScene
+export const downloadJSON = (editor: FabricJSEditor, name: string) => {
+  const data = JSON.stringify(compositionFromCanvas(editor.canvas, name), null, 2)
+  downloadBlob(new Blob([data], { type: 'application/json' }), downloadName(name, 'json'))
 }
 
 const readLegacyScene = (): SerializedScene | null => {

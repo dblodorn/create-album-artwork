@@ -14,11 +14,22 @@ import { isSameOrigin } from '@/lib/http/sameOrigin'
  * forwarded: forwarding query text would turn this route into a keyed relay
  * for anything the API can do, mutations included.
  *
- * Operations marked `access: 'admin'` are checked here first (401 signed
- * out, 403 not an admin) and never reach the API otherwise.
+ * Operations marked `access: 'signedIn'` or `'admin'`, and every mutation,
+ * are checked here first (401 signed out, 403 not an admin) and never reach
+ * the API otherwise.
  *
  * Errors carry a code and nothing from upstream; the cause is logged here.
+ * The API's own refusals pass on as a status: NOT_FOUND 404, FORBIDDEN 403,
+ * UNAUTHENTICATED 401, and BAD_USER_INPUT 422 with the API's message (its
+ * domain errors are written for the caller, e.g. a validator's first problem).
  */
+
+const REFUSALS: Record<string, [number, string]> = {
+  NOT_FOUND: [404, 'not_found'],
+  FORBIDDEN: [403, 'forbidden'],
+  UNAUTHENTICATED: [401, 'unauthenticated'],
+  BAD_USER_INPUT: [422, 'invalid'],
+}
 
 const respond = (status: number, body: object) =>
   Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
@@ -44,11 +55,11 @@ export async function POST(request: Request) {
   const variables = operation?.parseVariables(rawVariables ?? {})
   if (!operation || !variables) return respond(400, { error: 'bad_request' })
 
-  if (operation.access === 'admin') {
+  if (operation.access === 'admin' || operation.access === 'signedIn' || operation.kind === 'mutation') {
     // Fails closed: no session, an unknown one, or the API unable to say.
     const viewer = await viewerFromRequest()
     if (!viewer) return respond(401, { error: 'unauthenticated' })
-    if (!viewer.isAdmin) return respond(403, { error: 'forbidden' })
+    if (operation.access === 'admin' && !viewer.isAdmin) return respond(403, { error: 'forbidden' })
   }
 
   try {
@@ -58,6 +69,11 @@ export async function POST(request: Request) {
     if (result.status < 200 || result.status >= 300) {
       console.error(`[api/dmbk] ${name}: upstream responded ${result.status}`)
       return respond(502, { error: 'upstream' })
+    }
+    const refused = result.errors?.find((e) => REFUSALS[e.extensions?.code ?? ''])
+    if (refused) {
+      const [status, error] = REFUSALS[refused.extensions!.code!]
+      return respond(status, error === 'invalid' ? { error, message: refused.message.slice(0, 300) } : { error })
     }
     if (result.errors?.length || result.data == null) {
       console.error(`[api/dmbk] ${name}: GraphQL errors`, result.errors)

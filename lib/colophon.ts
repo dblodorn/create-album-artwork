@@ -24,6 +24,8 @@ export const COLOPHON: ColophonSection[] = [
     entries: [
       { name: 'Claude Code', url: 'https://claude.com/product/claude-code', note: 'Agentic coding in the terminal.' },
       { name: 'OpenSpec', url: 'https://github.com/Fission-AI/OpenSpec', note: 'Spec-driven changes: proposal, specs, design, tasks.' },
+      { name: 'Zod', url: 'https://zod.dev', note: 'The composition schema: validation, and the published JSON Schema.' },
+      { name: 'Ajv', url: 'https://ajv.js.org', note: 'Checks saved compositions against the published JSON Schema.' },
     ],
   },
   {
@@ -43,7 +45,7 @@ export const COLOPHON: ColophonSection[] = [
   {
     heading: 'About',
     entries: [
-      { name: 'Create Album Artwork', url: 'https://create-album-artwork.vercel.app', note: 'Square album covers for SoundCloud, laid out in the browser and exported at 3000 × 3000.' },
+      { name: 'Create Album Artwork', url: 'https://sleeve.dmbk.io', note: 'Square album covers for SoundCloud, laid out in the browser and exported at 3000 × 3000.' },
     ],
   },
   {

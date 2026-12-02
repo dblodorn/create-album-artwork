@@ -140,7 +140,13 @@ test.describe('open files', () => {
     const input = page.locator('input[type="file"][accept*="json"]')
 
     await input.setInputFiles(jsonFile('notes.json', { hello: 1 }))
-    await expect(page.getByText("Couldn't load that file as a canvas scene.")).toBeVisible()
+    await expect(page.getByText("Couldn't open “notes.json”: This file isn’t a composition.")).toBeVisible()
+    await expect(tabs.all).toHaveText(['Untitled'])
+
+    // A current-version composition that breaks a rule is refused, naming the layer.
+    const outOfRange = { ...RECT_SCENE, objects: [{ ...RECT_SCENE.objects[0], blurAmount: 900 }] }
+    await input.setInputFiles(jsonFile('bad.json', { schemaVersion: 1, name: 'Bad', canvasData: outOfRange }))
+    await expect(page.getByText("Couldn't open “bad.json”: Layer 1 (shape): blur must be 0–50")).toBeVisible()
     await expect(tabs.all).toHaveText(['Untitled'])
 
     await input.setInputFiles(jsonFile('cover-v2.json', { canvasData: RECT_SCENE }))

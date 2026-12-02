@@ -103,6 +103,37 @@ export function matchShortcut(e: KeyInput, platform: Platform): ShortcutAction |
   }
 }
 
+// File commands for the account (saved-compositions). Unlike the editing
+// shortcuts they also work while typing; see useEditorShortcuts.
+export type FileCommandId = 'save' | 'saveAs' | 'open'
+
+/** ⌘S Save, ⇧⌘S Save as…, ⌘O Open… (Ctrl elsewhere), or null. */
+export function matchFileShortcut(e: KeyInput, platform: Platform): FileCommandId | null {
+  if (e.altKey) return null
+  const mod = platform === 'mac' ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+  if (!mod) return null
+  switch (e.key.toLowerCase()) {
+    case 's':
+      return e.shiftKey ? 'saveAs' : 'save'
+    case 'o':
+      return e.shiftKey ? null : 'open'
+    default:
+      return null
+  }
+}
+
+const FILE_SHORTCUTS: Record<FileCommandId, { key: string; shift?: boolean }> = {
+  save: { key: 'S' },
+  saveAs: { key: 'S', shift: true },
+  open: { key: 'O' },
+}
+
+const label = ({ key, shift }: { key: string; shift?: boolean }, platform: Platform) =>
+  platform === 'mac' ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`
+
+/** How a file shortcut is written in the File menu. */
+export const fileShortcutLabel = (id: FileCommandId, platform: Platform) => label(FILE_SHORTCUTS[id], platform)
+
 const SHORTCUTS: Record<MenuCommandId, { key: string; shift?: boolean }> = {
   undo: { key: 'Z' },
   redo: { key: 'Z', shift: true },
@@ -120,8 +151,7 @@ const SHORTCUTS: Record<MenuCommandId, { key: string; shift?: boolean }> = {
 
 /** How a shortcut is written in menus: ⇧⌘Z on macOS, Ctrl+Shift+Z elsewhere. */
 export function shortcutLabel(id: MenuCommandId, platform: Platform): string {
-  const { key, shift } = SHORTCUTS[id]
-  return platform === 'mac' ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl+${shift ? 'Shift+' : ''}${key}`
+  return label(SHORTCUTS[id], platform)
 }
 
 export type CommandContext = {

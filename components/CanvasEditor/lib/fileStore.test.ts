@@ -58,3 +58,16 @@ describe('loadOrMigrateIndex', () => {
     expect(store.scenes.size).toBe(0)
   })
 })
+
+describe('composition links in the index', () => {
+  it('reads an index written before links existed, and one with a link', async () => {
+    const store = createMemoryFileStore()
+    const old = { version: 1 as const, order: ['a'], activeId: 'a', files: { a: { id: 'a', name: 'Old', createdAt: 1, updatedAt: 1 } } }
+    await store.writeIndex(old)
+    expect((await loadOrMigrateIndex(store, async () => null)).index.files.a.composition).toBeUndefined()
+
+    const linked = { ...old, files: { a: { ...old.files.a, composition: { id: 'c1', ownerId: 'u1', savedAt: 1 } } } }
+    await store.writeIndex(linked)
+    expect((await loadOrMigrateIndex(store, async () => null)).index.files.a.composition).toEqual({ id: 'c1', ownerId: 'u1', savedAt: 1 })
+  })
+})
