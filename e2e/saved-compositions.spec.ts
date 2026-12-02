@@ -32,7 +32,7 @@ const linkOf = async (page: Page) => {
 }
 
 test.describe('saved compositions: Save and Save as…', () => {
-  test('Save as… creates a composition, renames and links the tab; Save updates it', async ({ page, app, session, dmbk, browserName }) => {
+  test('Save as… creates a composition, renames and links the tab; Save updates it', async ({ page, app, session, dmbk }) => {
     await session('signed-in')
     await app.open()
     const { tabs } = pages(page)
@@ -47,10 +47,19 @@ test.describe('saved compositions: Save and Save as…', () => {
     expect(first.document.canvasData.objects).toHaveLength(1)
     await expect.poll(() => linkOf(page)).toMatchObject({ id: first.id, ownerId: 'e2e-viewer' })
     // Only sizes go through /api/dmbk (the scene goes straight to storage, so no 4.5 MB limit), and
-    // the thumbnail is WebP, or JPEG where the browser can't encode WebP (WebKit).
+    // the thumbnail is WebP, or JPEG where this browser's canvas can't encode WebP (Safari on macOS;
+    // WebKit on Linux can).
     const reserve = dmbk.calls.find((c) => c.operation === 'AlbumArtworkReserveSave')!.variables as Record<string, unknown>
     expect(Object.keys(reserve).sort()).toEqual(['byteSize', 'name', 'thumbnailByteSize', 'thumbnailType'])
-    expect(reserve.thumbnailType).toBe(browserName === 'webkit' ? 'image/jpeg' : 'image/webp')
+    const encodesWebp = await page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const canvas = document.createElement('canvas')
+          canvas.width = canvas.height = 4
+          canvas.toBlob((blob) => resolve(blob?.type === 'image/webp'), 'image/webp', 0.8)
+        })
+    )
+    expect(reserve.thumbnailType).toBe(encodesWebp ? 'image/webp' : 'image/jpeg')
 
     // An edit marks the tab as changed; Save updates the same composition and clears it.
     await addText(page)
